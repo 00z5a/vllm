@@ -400,6 +400,39 @@ def test_mla_dcp_manager_selects_direct_backends(monkeypatch):
     )
 
 
+def test_mla_dcp_manager_allocates_workspaces_for_meta_weights(monkeypatch):
+    """Online quantization builds layers on meta, the workspaces cannot be."""
+    monkeypatch.setattr(dcp, "get_dcp_group", lambda: MagicMock(world_size=2))
+    monkeypatch.setattr(dcp, "current_platform", MagicMock(device_type="cuda"))
+    monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 1)
+    a2a_factory = MagicMock(return_value=None)
+    query_factory = MagicMock(return_value=None)
+    monkeypatch.setattr(dcp, "get_direct_dcp_a2a_workspace", a2a_factory)
+    monkeypatch.setattr(dcp, "get_direct_dcp_q_gather_workspace", query_factory)
+
+    config = _manager_config()
+    config.kernel_config.enable_jit_warmup = False
+    manager = dcp.MLADCPManager(
+        vllm_config=config,
+        device=torch.device("meta"),
+        num_heads=2,
+        query_head_dim=8,
+        output_head_dim=4,
+        query_dtype=torch.bfloat16,
+        output_dtype=torch.bfloat16,
+        padded_num_heads=None,
+        is_lse_base_on_e=False,
+        use_pcp=False,
+    )
+
+    for device in (
+        manager.device,
+        a2a_factory.call_args.args[1],
+        query_factory.call_args.args[1],
+    ):
+        assert device == torch.device("cuda", 1)
+
+
 def test_mla_dcp_manager_selects_fallback_backends(monkeypatch):
     import vllm.v1.attention.ops.dcp as dcp_manager
 
